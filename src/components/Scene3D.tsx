@@ -35,31 +35,54 @@ const fragmentShader = `
     float aspect = resolution.x / resolution.y;
     uv.x *= aspect;
 
-    float n = snoise(uv * 0.8 + time * 0.1 + scroll * 0.2);
-    float n2 = snoise(uv * 2.0 - time * 0.15 - scroll * 0.1);
+    // Scroll drives the entire field — UV shifts with scroll
+    vec2 scrollOffset = vec2(scroll * 0.8, scroll * 2.0);
+    vec2 flowUV = uv + scrollOffset;
+
+    // Noise layers react strongly to scroll
+    float n = snoise(flowUV * 0.8 + time * 0.08);
+    float n2 = snoise(flowUV * 2.0 - time * 0.12);
+    float n3 = snoise(uv * 1.5 + scroll * 4.0); // pure scroll-driven layer
 
     // Uppora brand: teal, gold, deep emerald
     vec3 teal = vec3(0.24, 0.61, 0.48);
     vec3 gold = vec3(0.91, 0.71, 0.30);
     vec3 emerald = vec3(0.11, 0.30, 0.24);
 
-    vec3 color = mix(teal, gold, smoothstep(-0.2, 0.2, n));
-    color = mix(color, emerald, smoothstep(0.3, 0.7, n2));
+    // Color shifts with scroll — gold takes over deeper into page
+    float colorPhase = scroll;
+    vec3 color = mix(teal, gold, smoothstep(-0.2, 0.2, n) + colorPhase * 0.4);
+    color = mix(color, emerald, smoothstep(0.3, 0.7, n2) * (1.0 - colorPhase * 0.5));
 
-    // Weaving threads
-    float flow = sin(uv.y * 10.0 + n * 5.0 + scroll * 3.0);
-    flow *= cos(uv.x * 3.0 + n2 * 2.0);
-    float mask = smoothstep(0.1, 0.0, abs(flow));
+    // Thread density and angle change with scroll
+    float threadFreq = 10.0 + scroll * 12.0;
+    float threadAngle = scroll * 3.14159;
+    vec2 rotUV = vec2(
+      flowUV.x * cos(threadAngle) - flowUV.y * sin(threadAngle),
+      flowUV.x * sin(threadAngle) + flowUV.y * cos(threadAngle)
+    );
 
-    // Vignette
+    float flow = sin(rotUV.y * threadFreq + n * 5.0);
+    flow *= cos(rotUV.x * (3.0 + scroll * 5.0) + n2 * 2.0);
+
+    // Third noise layer adds scroll-driven turbulence
+    flow += n3 * 0.3 * scroll;
+
+    float mask = smoothstep(0.12 - scroll * 0.04, 0.0, abs(flow));
+
+    // Vignette loosens as you scroll
     float d = length(uv - vec2(0.5 * aspect, 0.5));
-    float vig = smoothstep(1.5, 0.2, d);
+    float vigRadius = 0.2 + scroll * 0.6;
+    float vig = smoothstep(1.5, vigRadius, d);
 
     // Mouse glow
     float mDist = length(uv - vec2(mouse.x * aspect, mouse.y));
     float mGlow = smoothstep(0.4, 0.0, mDist) * 0.3;
 
-    gl_FragColor = vec4(color * mask * vig + (color * mGlow), 1.0);
+    // Overall brightness increases slightly with scroll
+    float brightness = 1.0 + scroll * 0.3;
+
+    gl_FragColor = vec4((color * mask * vig + color * mGlow) * brightness, 1.0);
   }
 `;
 
@@ -128,7 +151,7 @@ export default function Scene3D() {
     const animate = () => {
       animId = requestAnimationFrame(animate);
       material.uniforms.time.value += 0.01;
-      scrollCurrent += (scrollTarget - scrollCurrent) * 0.05;
+      scrollCurrent += (scrollTarget - scrollCurrent) * 0.08;
       material.uniforms.scroll.value = scrollCurrent;
       material.uniforms.mouse.value.lerp(mouseTarget, 0.1);
       renderer.render(scene, camera);
